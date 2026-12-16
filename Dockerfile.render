@@ -1,0 +1,20 @@
+﻿FROM node:24-slim
+
+WORKDIR /app
+
+ENV PUPPETEER_SKIP_DOWNLOAD=1 \
+    GEV_KEY_SETUP_TRUSTED_PEERS=none \
+    HOST=0.0.0.0 \
+    PORT=4173
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY . .
+RUN npm run build && mkdir -p /app/.gev-cache && chown -R node:node /app
+
+USER node
+
+EXPOSE 4173
+
+CMD ["sh", "-c", "if [ -z \"$GEV_ALLOWED_HOSTS\" ] && [ -n \"$RENDER_EXTERNAL_HOSTNAME\" ]; then export GEV_ALLOWED_HOSTS=\"$RENDER_EXTERNAL_HOSTNAME\"; fi; exec node --max-old-space-size=384 ./node_modules/.bin/vite preview --host 0.0.0.0 --port \"${PORT:-4173}\""]

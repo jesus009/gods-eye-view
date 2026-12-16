@@ -1,0 +1,89 @@
+﻿name: Upstream Observer (gods-eye-view)
+
+on:
+  schedule:
+    - cron: '0 10 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch upstream bilawalsidhu/gods-eye-view
+        id: diff
+        run: |
+          git remote add upstream https://github.com/bilawalsidhu/gods-eye-view.git
+          git fetch upstream main --quiet
+          COUNT=$(git rev-list --count HEAD..upstream/main)
+          UPSTREAM_SHA=$(git rev-parse --short upstream/main)
+          FORK_SHA=$(git rev-parse --short HEAD)
+          echo "count=$COUNT" >> "$GITHUB_OUTPUT"
+          echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
+          echo "fork_sha=$FORK_SHA" >> "$GITHUB_OUTPUT"
+
+          if [ "$COUNT" -gt 0 ]; then
+            {
+              echo "### Resumen de actualizaciones detectadas en \`bilawalsidhu/gods-eye-view\`"
+              echo ""
+              echo "- **Fork actual (\`jesus009/gods-eye-view\`):** \`$FORK_SHA\`"
+              echo "- **Upstream (\`bilawalsidhu/gods-eye-view\`):** \`$UPSTREAM_SHA\`"
+              echo "- **Commits nuevos pendientes:** **$COUNT**"
+              echo ""
+              echo "#### Ultimos commits en upstream"
+              echo '```text'
+              git log --oneline -n 25 HEAD..upstream/main
+              echo '```'
+              echo ""
+              echo "#### Areas impactadas"
+              echo "- **Backend (\`server/\`):** $(git diff --name-only HEAD..upstream/main -- server/ | wc -l) archivos"
+              echo "- **Motor 3D (\`src/render/\`):** $(git diff --name-only HEAD..upstream/main -- src/render/ | wc -l) archivos"
+              echo "- **UI upstream (\`src/ui/\`, \`index.html\`):** $(git diff --name-only HEAD..upstream/main -- src/ui/ index.html | wc -l) archivos"
+              echo ""
+              echo "#### Archivos modificados (resumen)"
+              echo '```text'
+              git diff --stat HEAD..upstream/main | tail -n 40
+              echo '```'
+              echo ""
+              echo "> **Regla Alfonso Studio OS:** Revisar impacto sobre la capa externa de UI Fluent Glass antes de integrar en una rama de prueba."
+            } > /tmp/upstream_report.md
+          fi
+
+      - name: Crear o actualizar Issue de seguimiento
+        if: steps.diff.outputs.count != '0'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('/tmp/upstream_report.md', 'utf8');
+            const title = '[Upstream Observer] Actualizaciones disponibles en bilawalsidhu/gods-eye-view';
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 50,
+            });
+            const existing = issues.find((i) => i.title === title);
+            if (existing) {
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+              });
+            }
