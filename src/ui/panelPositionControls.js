@@ -82,7 +82,8 @@ export class PanelPositionControls {
       try {
         stored = localStorage.getItem(this._panelCollapseStorageKey(panelId));
         if (stored === '1') collapsed = true;
-        if (stored === '0') collapsed = false;
+        /* PASO 59: iniciar siempre con paneles cerrados al recargar */
+        if (stored === '0') collapsed = true;
       } catch {
         // storage unavailable
       }
