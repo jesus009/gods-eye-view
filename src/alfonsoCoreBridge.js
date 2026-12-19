@@ -1,9 +1,6 @@
 /**
  * Alfonso Studio OS <-> God's Eye View Official Core Contract (window.__OJO_CORE__)
  * Archivo aislado en C:\dev\AlfonsoOjoDeDios\src\alfonsoCoreBridge.js
- * - Expone acceso directo al Pinia singleton, CesiumJS Viewer, estilos, mapa base,
- *   paneles, historias y cockpit sin hacking de DOM ni inspeccion de __vue_app__.
- * - Mantiene el 99.9% del codigo upstream intacto para merges limpios desde GitHub.
  */
 import { watch } from 'vue';
 import { applicationPinia } from './ui/vueRuntime.js';
@@ -16,7 +13,82 @@ function unwrapRef(val) {
 }
 
 function isCesiumViewerLike(obj) {
-  return Boolean(obj && obj.scene && obj.camera && obj.camera.positionWC);
+  return Boolean(
+    obj &&
+    typeof obj === 'object' &&
+    obj.scene &&
+    obj.camera &&
+    typeof obj.camera.flyTo === 'function' &&
+    obj.camera.positionWC
+  );
+}
+
+function extractViewerFromObject(root, depth = 0, seen = new Set()) {
+  if (!root || typeof root !== 'object' || depth > 3 || seen.has(root)) return null;
+  if (isCesiumViewerLike(root)) return root;
+  seen.add(root);
+  const priorityKeys = ['viewer', 'cesiumViewer', 'globeViewer', 'mapViewer', '_viewer', 'scene', 'controls', 'renderer'];
+  for (const k of priorityKeys) {
+    try {
+      const val = root[k];
+      if (isCesiumViewerLike(val)) return val;
+    } catch (_) {}
+  }
+  for (const k of priorityKeys) {
+    try {
+      const val = root[k];
+      if (val && typeof val === 'object' && !seen.has(val)) {
+        const hit = extractViewerFromObject(val, depth + 1, seen);
+        if (hit) return hit;
+      }
+    } catch (_) {}
+  }
+  try {
+    for (const val of Object.values(root)) {
+      if (val && typeof val === 'object' && !seen.has(val)) {
+        const hit = extractViewerFromObject(val, depth + 1, seen);
+        if (hit) return hit;
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
+let attachedApp = null;
+let cachedViewer = null;
+let cachedControls = null;
+
+export function attachAlfonsoApplication(app) {
+  if (!app || typeof app !== 'object') return app;
+  attachedApp = app;
+
+  const syncFromApp = () => {
+    try {
+      const comps = typeof app.getComponents === 'function' ? app.getComponents() : null;
+      if (!comps) return;
+      if (comps.controls) cachedControls = comps.controls;
+      const v = extractViewerFromObject(comps.scene) || extractViewerFromObject(comps.controls) || extractViewerFromObject(comps);
+      if (isCesiumViewerLike(v) && !v.isDestroyed?.()) {
+        cachedViewer = v;
+        try { window.__aosCesiumViewer = v; } catch (_) {}
+        try { window.dispatchEvent(new CustomEvent('ojo:viewer-ready', { detail: { ready: true } })); } catch (_) {}
+      }
+    } catch (_) {}
+  };
+
+  syncFromApp();
+  try {
+    if (typeof app.subscribe === 'function') {
+      app.subscribe(() => syncFromApp());
+    }
+  } catch (_) {}
+  let tries = 0;
+  const iv = setInterval(() => {
+    syncFromApp();
+    if (cachedViewer || ++tries > 80) clearInterval(iv);
+  }, 150);
+
+  return app;
 }
 
 export function installAlfonsoCoreBridge() {
@@ -24,7 +96,6 @@ export function installAlfonsoCoreBridge() {
   if (window.__OJO_CORE__?.__installed) return window.__OJO_CORE__;
 
   const pinia = applicationPinia();
-  let cachedViewer = null;
 
   function getStore(id) {
     try {
@@ -46,62 +117,51 @@ export function installAlfonsoCoreBridge() {
     if (isCesiumViewerLike(cachedViewer) && !cachedViewer.isDestroyed?.()) {
       return cachedViewer;
     }
+    if (attachedApp && typeof attachedApp.getComponents === 'function') {
+      try {
+        const comps = attachedApp.getComponents();
+        const v = extractViewerFromObject(comps?.scene) || extractViewerFromObject(comps?.controls) || extractViewerFromObject(comps);
+        if (isCesiumViewerLike(v) && !v.isDestroyed?.()) {
+          cachedViewer = v;
+          try { window.__aosCesiumViewer = v; } catch (_) {}
+          return v;
+        }
+      } catch (_) {}
+    }
     for (const cand of [window.__aosCesiumViewer, window.__gevViewer, window.gevViewer, window.viewer]) {
       if (isCesiumViewerLike(cand) && !cand.isDestroyed?.()) {
         cachedViewer = cand;
         return cand;
       }
     }
+    return null;
+  }
+
+  function getControls() {
+    if (cachedControls) return cachedControls;
     try {
-      for (const st of pinia?._s?.values?.() || []) {
-        if (!st || typeof st !== 'object') continue;
-        for (const k of ['viewer', 'cesiumViewer', 'globeViewer', 'mapViewer']) {
-          if (isCesiumViewerLike(st[k]) && !st[k].isDestroyed?.()) {
-            cachedViewer = st[k];
-            return st[k];
-          }
-        }
+      const comps = attachedApp?.getComponents?.();
+      if (comps?.controls) {
+        cachedControls = comps.controls;
+        return cachedControls;
       }
     } catch (_) {}
     return null;
   }
 
-  function watchStore(storeId, getter, callback, options = {}) {
-    const startWatch = (st) => {
-      try {
-        return watch(() => getter(st), callback, { immediate: Boolean(options.immediate) });
-      } catch (_) {
-        return () => {};
-      }
-    };
-    const existing = getStore(storeId);
-    if (existing) return startWatch(existing);
-
-    let stopInner = null;
-    let cancelled = false;
-    let tries = 0;
-    const poll = setInterval(() => {
-      if (cancelled) { clearInterval(poll); return; }
-      const st = getStore(storeId);
-      if (st) {
-        clearInterval(poll);
-        stopInner = startWatch(st);
-      } else if (++tries > 80) {
-        clearInterval(poll);
-      }
-    }, 150);
-
-    return () => {
-      cancelled = true;
-      clearInterval(poll);
-      try { stopInner?.(); } catch (_) {}
-    };
+  function stopAutoMotion() {
+    const ctrl = getControls();
+    try { ctrl?.orbitController?.stop?.(); } catch (_) {}
+    try { ctrl?._locationNavigation?.orbitController?.stop?.(); } catch (_) {}
+    try { ctrl?._locationNavigation?.services?.interruptGlobeRotation?.('user-location'); } catch (_) {}
+    try { ctrl?._locationNavigation?.services?.interruptCameraMotion?.('user-location'); } catch (_) {}
+    try { ctrl?.interruptCameraMotion?.('user-location'); } catch (_) {}
   }
 
   function flyTo({
     lat,
     lon,
-    height = 1600,
+    height = 1400,
     headingDeg = 0,
     pitchDeg = -42,
     duration = 3.0,
@@ -112,7 +172,7 @@ export function installAlfonsoCoreBridge() {
     if (!viewer || !viewer.camera) return false;
     const latN = Number(lat);
     const lonN = Number(lon);
-    const altM = Math.max(120, Number(height) || 1600);
+    const altM = Math.max(120, Number(height) || 1400);
     if (!Number.isFinite(latN) || !Number.isFinite(lonN)) return false;
 
     const C3 = window.Cesium?.Cartesian3 || viewer.camera?.positionWC?.constructor;
@@ -120,10 +180,10 @@ export function installAlfonsoCoreBridge() {
 
     const DEG = Math.PI / 180;
     const headingRad = (Number(headingDeg) || 0) * DEG;
-    const pitchClamped = Math.max(-89.5, Math.min(-12, Number(pitchDeg) || -42));
+    const pitchClamped = Math.max(-89.5, Math.min(-15, Number(pitchDeg) || -42));
     const pitchRad = pitchClamped * DEG;
 
-    // Compensar desplazamiento horizontal por inclinacion oblicua para centrar (lat, lon) en el visor
+    // Compensar desplazamiento horizontal segun pitch oblicuo para que (lat, lon) quede al centro de pantalla
     const rawOffsetM = Math.abs(pitchClamped) < 88 ? altM / Math.tan(Math.abs(pitchRad)) : 0;
     const groundOffsetM = Math.min(rawOffsetM, 42000);
     const latOffDeg = (groundOffsetM / 111320) * Math.cos(headingRad);
@@ -135,6 +195,7 @@ export function installAlfonsoCoreBridge() {
     const destination = C3.fromDegrees(camLon, camLat, altM);
 
     try {
+      stopAutoMotion();
       viewer.camera.cancelFlight?.();
       viewer.camera.flyTo({
         destination,
@@ -169,14 +230,48 @@ export function installAlfonsoCoreBridge() {
     }
   }
 
+  function watchStore(storeId, getter, callback, options = {}) {
+    const startWatch = (st) => {
+      try {
+        return watch(() => getter(st), callback, { immediate: Boolean(options.immediate) });
+      } catch (_) {
+        return () => {};
+      }
+    };
+    const existing = getStore(storeId);
+    if (existing) return startWatch(existing);
+
+    let stopInner = null;
+    let cancelled = false;
+    let tries = 0;
+    const poll = setInterval(() => {
+      if (cancelled) { clearInterval(poll); return; }
+      const st = getStore(storeId);
+      if (st) {
+        clearInterval(poll);
+        stopInner = startWatch(st);
+      } else if (++tries > 80) {
+        clearInterval(poll);
+      }
+    }, 150);
+
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+      try { stopInner?.(); } catch (_) {}
+    };
+  }
+
   const core = {
     __installed: true,
-    version: '1.0.0',
+    version: '1.1.0',
     pinia,
     store: getStore,
     listStores,
     unwrapRef,
     getViewer,
+    getControls,
+    attachApplication: attachAlfonsoApplication,
     flyTo,
     getCameraPose,
     watchStore,

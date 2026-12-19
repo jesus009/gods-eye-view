@@ -1,5 +1,5 @@
 import { createStandaloneApplication } from './standalone/application.js';
-import { installAlfonsoCoreBridge } from './alfonsoCoreBridge.js';
+import { installAlfonsoCoreBridge, attachAlfonsoApplication } from './alfonsoCoreBridge.js';
 installAlfonsoCoreBridge();
 import { startPageLocale } from './i18n/page.js';
 import { describeError } from './app/errors.js';
@@ -44,7 +44,7 @@ async function loadRuntimeCredentials() {
 // application that renders in it.
 const application = startPageLocale(document).then(async () => {
   const { cesiumToken, googleApiKey } = await loadRuntimeCredentials();
-  return createStandaloneApplication({
+  return attachAlfonsoApplication(createStandaloneApplication({
     googleApiKey,
     cesiumToken,
     geospatial:
@@ -52,7 +52,7 @@ const application = startPageLocale(document).then(async () => {
         ? {}
         : { endpoints: { photon: photonSetting } },
     allowQaRegistration: import.meta.env.DEV,
-  });
+  }));
 });
 
 application
