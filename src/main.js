@@ -1,4 +1,6 @@
-﻿import { createStandaloneApplication } from './standalone/application.js';
+import { createStandaloneApplication } from './standalone/application.js';
+import { installAlfonsoCoreBridge } from './alfonsoCoreBridge.js';
+installAlfonsoCoreBridge();
 import { startPageLocale } from './i18n/page.js';
 import { describeError } from './app/errors.js';
 import { t } from './i18n/index.js';
