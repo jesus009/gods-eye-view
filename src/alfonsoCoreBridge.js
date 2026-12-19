@@ -98,6 +98,77 @@ export function installAlfonsoCoreBridge() {
     };
   }
 
+  function flyTo({
+    lat,
+    lon,
+    height = 1600,
+    headingDeg = 0,
+    pitchDeg = -42,
+    duration = 3.0,
+    onComplete = null,
+    onCancel = null,
+  } = {}) {
+    const viewer = getViewer();
+    if (!viewer || !viewer.camera) return false;
+    const latN = Number(lat);
+    const lonN = Number(lon);
+    const altM = Math.max(120, Number(height) || 1600);
+    if (!Number.isFinite(latN) || !Number.isFinite(lonN)) return false;
+
+    const C3 = window.Cesium?.Cartesian3 || viewer.camera?.positionWC?.constructor;
+    if (!C3 || typeof C3.fromDegrees !== 'function') return false;
+
+    const DEG = Math.PI / 180;
+    const headingRad = (Number(headingDeg) || 0) * DEG;
+    const pitchClamped = Math.max(-89.5, Math.min(-12, Number(pitchDeg) || -42));
+    const pitchRad = pitchClamped * DEG;
+
+    // Compensar desplazamiento horizontal por inclinacion oblicua para centrar (lat, lon) en el visor
+    const rawOffsetM = Math.abs(pitchClamped) < 88 ? altM / Math.tan(Math.abs(pitchRad)) : 0;
+    const groundOffsetM = Math.min(rawOffsetM, 42000);
+    const latOffDeg = (groundOffsetM / 111320) * Math.cos(headingRad);
+    const lonScale = 111320 * Math.max(0.15, Math.cos(latN * DEG));
+    const lonOffDeg = (groundOffsetM / lonScale) * Math.sin(headingRad);
+
+    const camLat = Math.max(-89.5, Math.min(89.5, latN - latOffDeg));
+    const camLon = lonN - lonOffDeg;
+    const destination = C3.fromDegrees(camLon, camLat, altM);
+
+    try {
+      viewer.camera.cancelFlight?.();
+      viewer.camera.flyTo({
+        destination,
+        orientation: { heading: headingRad, pitch: pitchRad, roll: 0 },
+        duration: Math.max(0.4, Number(duration) || 3.0),
+        complete: () => { try { onComplete?.(); } catch (_) {} },
+        cancel: () => { try { onCancel?.(); } catch (_) {} },
+      });
+      viewer.scene?.requestRender?.();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function getCameraPose() {
+    const viewer = getViewer();
+    if (!viewer || !viewer.camera) return null;
+    try {
+      const carto = viewer.camera.positionCartographic;
+      if (!carto) return null;
+      const RAD2DEG = 180 / Math.PI;
+      return {
+        lat: carto.latitude * RAD2DEG,
+        lon: carto.longitude * RAD2DEG,
+        heightM: carto.height,
+        headingDeg: viewer.camera.heading * RAD2DEG,
+        pitchDeg: viewer.camera.pitch * RAD2DEG,
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
   const core = {
     __installed: true,
     version: '1.0.0',
@@ -106,6 +177,8 @@ export function installAlfonsoCoreBridge() {
     listStores,
     unwrapRef,
     getViewer,
+    flyTo,
+    getCameraPose,
     watchStore,
     stores: {
       get display() { return getStore('gev-display'); },
