@@ -12,6 +12,22 @@ export function layerStatesForShot(
   { cameraSettled = false, cameraTravel = null, sceneSeek = null } = {},
 ) {
   const states = deepClone(shot?.layers || {});
+  /* PASO 56: NEPAL EVENT LAYER EN TODOS LOS PLANOS */
+  const __isNepalEventScene = Boolean(
+    scene?.id === 'bhote-koshi-nepal-scene' ||
+    (Array.isArray(scene?.releaseLayerIds) && scene.releaseLayerIds.includes('bhote-koshi-2026'))
+  );
+  if (__isNepalEventScene && !states['bhote-koshi-2026']?.enabled) {
+    states['bhote-koshi-2026'] = {
+      enabled: true,
+      params: {
+        presentation: 'scene-beat',
+        beatId: 'immediate-collapse-viewpoint',
+        beatReveal: 0.36,
+        split: 0.5,
+      },
+    };
+  }
   const shotIndex = scene?.shots?.findIndex(({ id }) => id === shot?.id) ?? -1;
   const sceneShotDurations =
     scene?.shots?.map((sceneShot) =>

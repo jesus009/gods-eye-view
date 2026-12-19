@@ -466,9 +466,14 @@ export class SceneDirector {
       actions: {
         selectScene: (id) => {
           const res = this.selectShot(id);
-          const sc = this.getSelectedScene?.() || this.project?.scenes?.find((s) => s.id === id);
-          const firstShot = sc?.shots?.[0];
-          if (firstShot && !this._running) void this.loadShot(sc.id, firstShot.id);
+          const st = this.getState?.();
+          const targetSceneId = st?.selectedSceneId || id;
+          const scenesList = st?.scenes || this.getProject?.()?.scenes || this._project?.scenes || this.project?.scenes || [];
+          const sc = scenesList.find((s) => s.id === targetSceneId);
+          const targetShotId = st?.selectedShotId || sc?.shots?.[0]?.id;
+          if (targetSceneId && targetShotId && !st?.running && !this._running && !this.running) {
+            void this.loadShot(targetSceneId, targetShotId);
+          }
           return res;
         },
         selectShot: (id) => {
