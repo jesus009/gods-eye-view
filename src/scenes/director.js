@@ -464,7 +464,13 @@ export class SceneDirector {
         hasRun: !!this._lastRunJson,
       }),
       actions: {
-        selectScene: (id) => this.selectShot(id),
+        selectScene: (id) => {
+          const res = this.selectShot(id);
+          const sc = this.getSelectedScene?.() || this.project?.scenes?.find((s) => s.id === id);
+          const firstShot = sc?.shots?.[0];
+          if (firstShot && !this._running) void this.loadShot(sc.id, firstShot.id);
+          return res;
+        },
         selectShot: (id) => {
           this._selectedShotId = id;
           this._publish({ type: 'selection-changed' });

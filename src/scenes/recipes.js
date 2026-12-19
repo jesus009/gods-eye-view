@@ -38,6 +38,15 @@ const BHOTE_KOSHI_NEPAL_BASE_RECIPE = Object.freeze({
         duration: 4,
         hold: 0.9,
         layers: {
+          'bhote-koshi-2026': {
+            enabled: true,
+            params: {
+              presentation: 'scene-beat',
+              beatId: 'immediate-collapse-viewpoint',
+              beatReveal: 0.36,
+              split: 0.5,
+            },
+          },
           'bhote-koshi-locator': {
             enabled: true,
             params: { presentation: 'nepal-context' },
