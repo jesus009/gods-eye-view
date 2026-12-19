@@ -1,9 +1,15 @@
+import * as CesiumMod from 'cesium';
 /**
- * Alfonso Studio OS <-> God's Eye View Official Core Contract (window.__OJO_CORE__)
- * Archivo aislado en C:\dev\AlfonsoOjoDeDios\src\alfonsoCoreBridge.js
+ * Alfonso Studio OS <-> God's Eye View Official Core Contract (window.__OJO_CORE__ v1.2.0)
+ * - Expone Pinia singleton, CesiumJS Viewer real, flyTo oblicuo centrado y
+ *   marcador nativo 3D de Ubicación Real estilo Google Maps (punto azul + aro precisión).
  */
 import { watch } from 'vue';
 import { applicationPinia } from './ui/vueRuntime.js';
+
+function getCesium() {
+  return CesiumMod || window.Cesium;
+}
 
 function unwrapRef(val) {
   if (val && typeof val === 'object' && 'value' in val && ('__v_isRef' in val || Object.keys(val).length <= 3)) {
@@ -54,9 +60,28 @@ function extractViewerFromObject(root, depth = 0, seen = new Set()) {
   return null;
 }
 
+// Icono SVG estilo Google Maps (halo suave + borde blanco nítido + núcleo azul)
+const USER_DOT_SVG = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56">' +
+  '<defs><radialGradient id="g" cx="50%" cy="50%" r="50%">' +
+  '<stop offset="0%" stop-color="#4285F4" stop-opacity="0.45"/>' +
+  '<stop offset="70%" stop-color="#4285F4" stop-opacity="0.16"/>' +
+  '<stop offset="100%" stop-color="#4285F4" stop-opacity="0"/>' +
+  '</radialGradient></defs>' +
+  '<circle cx="28" cy="28" r="26" fill="url(#g)"/>' +
+  '<circle cx="28" cy="28" r="11.5" fill="#ffffff" fill-opacity="0.98"/>' +
+  '<circle cx="28" cy="28" r="8.2" fill="#1A73E8"/>' +
+  '<circle cx="25.8" cy="25.6" r="2.2" fill="#93C5FD" fill-opacity="0.85"/>' +
+  '</svg>'
+);
+
 let attachedApp = null;
 let cachedViewer = null;
 let cachedControls = null;
+let userLocDataSource = null;
+let userDotEntity = null;
+let userRingEntity = null;
+let clampSeq = 0;
 
 export function attachAlfonsoApplication(app) {
   if (!app || typeof app !== 'object') return app;
@@ -158,13 +183,115 @@ export function installAlfonsoCoreBridge() {
     try { ctrl?.interruptCameraMotion?.('user-location'); } catch (_) {}
   }
 
+  function ensureUserLocLayer(viewer) {
+    const C = getCesium();
+    if (!viewer || !C || !viewer.dataSources) return null;
+    if (userLocDataSource && viewer.dataSources.contains(userLocDataSource)) {
+      return userLocDataSource;
+    }
+    try {
+      userLocDataSource = new C.CustomDataSource('alfonso-user-location');
+      viewer.dataSources.add(userLocDataSource);
+      return userLocDataSource;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function setUserLocationMarker({ lat, lon, accuracyM = 35, label = 'Tu ubicación' } = {}) {
+    const viewer = getViewer();
+    const C = getCesium();
+    if (!viewer || !C || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon))) return false;
+    const ds = ensureUserLocLayer(viewer);
+    if (!ds) return false;
+
+    const latN = Number(lat);
+    const lonN = Number(lon);
+    const radiusM = Math.max(12, Math.min(2500, Number(accuracyM) || 35));
+    const basePos = C.Cartesian3.fromDegrees(lonN, latN, 4);
+
+    if (!userRingEntity) {
+      userRingEntity = ds.entities.add({
+        id: 'aos-user-loc-ring',
+        name: 'Precisión GPS',
+        position: basePos,
+        ellipse: {
+          semiMajorAxis: radiusM,
+          semiMinorAxis: radiusM,
+          material: C.Color.fromCssColorString('#4285F4').withAlpha(0.16),
+          outline: true,
+          outlineColor: C.Color.fromCssColorString('#4285F4').withAlpha(0.62),
+          outlineWidth: 1.5,
+          classificationType: C.ClassificationType?.BOTH,
+        },
+      });
+    } else {
+      userRingEntity.position = basePos;
+      if (userRingEntity.ellipse) {
+        userRingEntity.ellipse.semiMajorAxis = radiusM;
+        userRingEntity.ellipse.semiMinorAxis = radiusM;
+      }
+    }
+
+    if (!userDotEntity) {
+      userDotEntity = ds.entities.add({
+        id: 'aos-user-loc-dot',
+        name: label,
+        position: basePos,
+        billboard: {
+          image: USER_DOT_SVG,
+          width: 44,
+          height: 44,
+          verticalOrigin: C.VerticalOrigin.CENTER,
+          horizontalOrigin: C.HorizontalOrigin.CENTER,
+          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          scaleByDistance: new C.NearFarScalar(150, 1.05, 8_000_000, 0.58),
+        },
+      });
+    } else {
+      userDotEntity.position = basePos;
+      userDotEntity.name = label;
+    }
+
+    // Ajustar suavemente a la altura real de Google 3D Tiles / terreno sin bloquear
+    const seq = ++clampSeq;
+    if (typeof viewer.scene?.clampToHeightMostDetailed === 'function') {
+      Promise.resolve(viewer.scene.clampToHeightMostDetailed([basePos]))
+        .then((clamped) => {
+          if (seq !== clampSeq || !userDotEntity || !clamped?.[0]) return;
+          userDotEntity.position = clamped[0];
+          viewer.scene?.requestRender?.();
+        })
+        .catch(() => {});
+    }
+
+    viewer.scene?.requestRender?.();
+    return true;
+  }
+
+  function clearUserLocationMarker() {
+    const viewer = getViewer();
+    try {
+      if (userLocDataSource) {
+        userLocDataSource.entities.removeAll();
+        if (viewer?.dataSources?.contains?.(userLocDataSource)) {
+          viewer.dataSources.remove(userLocDataSource, true);
+        }
+      }
+    } catch (_) {}
+    userLocDataSource = null;
+    userDotEntity = null;
+    userRingEntity = null;
+    viewer?.scene?.requestRender?.();
+  }
+
   function flyTo({
     lat,
     lon,
-    height = 1400,
+    height = 1150,
     headingDeg = 0,
-    pitchDeg = -42,
-    duration = 3.0,
+    pitchDeg = -44,
+    duration = 2.9,
     onComplete = null,
     onCancel = null,
   } = {}) {
@@ -172,18 +299,18 @@ export function installAlfonsoCoreBridge() {
     if (!viewer || !viewer.camera) return false;
     const latN = Number(lat);
     const lonN = Number(lon);
-    const altM = Math.max(120, Number(height) || 1400);
+    const altM = Math.max(120, Number(height) || 1150);
     if (!Number.isFinite(latN) || !Number.isFinite(lonN)) return false;
 
-    const C3 = window.Cesium?.Cartesian3 || viewer.camera?.positionWC?.constructor;
+    const C = getCesium();
+    const C3 = C?.Cartesian3 || viewer.camera?.positionWC?.constructor;
     if (!C3 || typeof C3.fromDegrees !== 'function') return false;
 
     const DEG = Math.PI / 180;
     const headingRad = (Number(headingDeg) || 0) * DEG;
-    const pitchClamped = Math.max(-89.5, Math.min(-15, Number(pitchDeg) || -42));
+    const pitchClamped = Math.max(-89.5, Math.min(-15, Number(pitchDeg) || -44));
     const pitchRad = pitchClamped * DEG;
 
-    // Compensar desplazamiento horizontal segun pitch oblicuo para que (lat, lon) quede al centro de pantalla
     const rawOffsetM = Math.abs(pitchClamped) < 88 ? altM / Math.tan(Math.abs(pitchRad)) : 0;
     const groundOffsetM = Math.min(rawOffsetM, 42000);
     const latOffDeg = (groundOffsetM / 111320) * Math.cos(headingRad);
@@ -200,7 +327,7 @@ export function installAlfonsoCoreBridge() {
       viewer.camera.flyTo({
         destination,
         orientation: { heading: headingRad, pitch: pitchRad, roll: 0 },
-        duration: Math.max(0.4, Number(duration) || 3.0),
+        duration: Math.max(0.4, Number(duration) || 2.9),
         complete: () => { try { onComplete?.(); } catch (_) {} },
         cancel: () => { try { onCancel?.(); } catch (_) {} },
       });
@@ -264,7 +391,7 @@ export function installAlfonsoCoreBridge() {
 
   const core = {
     __installed: true,
-    version: '1.1.0',
+    version: '1.2.0',
     pinia,
     store: getStore,
     listStores,
@@ -272,6 +399,8 @@ export function installAlfonsoCoreBridge() {
     getViewer,
     getControls,
     attachApplication: attachAlfonsoApplication,
+    setUserLocationMarker,
+    clearUserLocationMarker,
     flyTo,
     getCameraPose,
     watchStore,
