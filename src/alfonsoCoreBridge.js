@@ -75,6 +75,19 @@ const USER_DOT_SVG = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
   '</svg>'
 );
 
+const USER_NET_SVG = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56">' +
+  '<defs><radialGradient id="gn" cx="50%" cy="50%" r="50%">' +
+  '<stop offset="0%" stop-color="#C5A059" stop-opacity="0.42"/>' +
+  '<stop offset="72%" stop-color="#C5A059" stop-opacity="0.14"/>' +
+  '<stop offset="100%" stop-color="#C5A059" stop-opacity="0"/>' +
+  '</radialGradient></defs>' +
+  '<circle cx="28" cy="28" r="26" fill="url(#gn)"/>' +
+  '<circle cx="28" cy="28" r="10.5" fill="#ffffff" fill-opacity="0.92"/>' +
+  '<circle cx="28" cy="28" r="7.2" fill="#C5A059"/>' +
+  '</svg>'
+);
+
 let attachedApp = null;
 let cachedViewer = null;
 let cachedControls = null;
@@ -198,7 +211,7 @@ export function installAlfonsoCoreBridge() {
     }
   }
 
-  function setUserLocationMarker({ lat, lon, accuracyM = 35, label = 'Tu ubicación' } = {}) {
+  function setUserLocationMarker({ lat, lon, accuracyM = 35, source = 'gps', label = 'Tu ubicación' } = {}) {
     const viewer = getViewer();
     const C = getCesium();
     if (!viewer || !C || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon))) return false;
@@ -207,29 +220,39 @@ export function installAlfonsoCoreBridge() {
 
     const latN = Number(lat);
     const lonN = Number(lon);
-    const radiusM = Math.max(12, Math.min(2500, Number(accuracyM) || 35));
+    const isGps = source === 'gps';
+    const radiusM = isGps
+      ? Math.max(12, Math.min(2500, Number(accuracyM) || 35))
+      : Math.max(1200, Math.min(7500, Number(accuracyM) || 3500));
+    const ringHex = isGps ? '#4285F4' : '#C5A059';
+    const ringAlpha = isGps ? 0.16 : 0.10;
+    const outlineAlpha = isGps ? 0.62 : 0.48;
+    const dotImg = isGps ? USER_DOT_SVG : USER_NET_SVG;
     const basePos = C.Cartesian3.fromDegrees(lonN, latN, 4);
 
     if (!userRingEntity) {
       userRingEntity = ds.entities.add({
         id: 'aos-user-loc-ring',
-        name: 'Precisión GPS',
+        name: isGps ? 'Precisión GPS' : 'Zona aproximada por red',
         position: basePos,
         ellipse: {
           semiMajorAxis: radiusM,
           semiMinorAxis: radiusM,
-          material: C.Color.fromCssColorString('#4285F4').withAlpha(0.16),
+          material: C.Color.fromCssColorString(ringHex).withAlpha(ringAlpha),
           outline: true,
-          outlineColor: C.Color.fromCssColorString('#4285F4').withAlpha(0.62),
+          outlineColor: C.Color.fromCssColorString(ringHex).withAlpha(outlineAlpha),
           outlineWidth: 1.5,
           classificationType: C.ClassificationType?.BOTH,
         },
       });
     } else {
       userRingEntity.position = basePos;
+      userRingEntity.name = isGps ? 'Precisión GPS' : 'Zona aproximada por red';
       if (userRingEntity.ellipse) {
         userRingEntity.ellipse.semiMajorAxis = radiusM;
         userRingEntity.ellipse.semiMinorAxis = radiusM;
+        userRingEntity.ellipse.material = C.Color.fromCssColorString(ringHex).withAlpha(ringAlpha);
+        userRingEntity.ellipse.outlineColor = C.Color.fromCssColorString(ringHex).withAlpha(outlineAlpha);
       }
     }
 
@@ -239,7 +262,7 @@ export function installAlfonsoCoreBridge() {
         name: label,
         position: basePos,
         billboard: {
-          image: USER_DOT_SVG,
+          image: dotImg,
           width: 44,
           height: 44,
           verticalOrigin: C.VerticalOrigin.CENTER,
@@ -251,6 +274,7 @@ export function installAlfonsoCoreBridge() {
     } else {
       userDotEntity.position = basePos;
       userDotEntity.name = label;
+      if (userDotEntity.billboard) userDotEntity.billboard.image = dotImg;
     }
 
     // Ajustar suavemente a la altura real de Google 3D Tiles / terreno sin bloquear
