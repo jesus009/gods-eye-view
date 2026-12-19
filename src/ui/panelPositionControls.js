@@ -91,6 +91,10 @@ export class PanelPositionControls {
     // VISUAL starts COLLAPSED for a first-time visitor, then respects the
     // user's persisted choice like every other panel.
     if (panelId === 'pp-toggles' && stored === null) collapsed = true;
+    /* PASO 60: TODOS LOS PANELES CERRADOS EN ARRANQUE */
+    if (allowStored && ['data-panel', 'utilities-panel', 'scene-panel', 'global-context-panel', 'pp-toggles'].includes(panelId)) {
+      collapsed = true;
+    }
     this._presentPanel(panelEl, { collapsed });
     // Bodies that expand themselves on first appearance must not override a
     // choice the user (or a share link) already made.
